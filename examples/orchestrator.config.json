@@ -1,0 +1,68 @@
+{
+  "version": 1,
+  "mode": "native",
+  "orchestration": {
+    "defaultMode": "delegated",
+    "maxConcurrentWorkers": 2,
+    "maxReviewRounds": 2,
+    "maxReplans": 1,
+    "requirePlanApproval": true,
+    "requireFinalApproval": true,
+    "allowRecursiveDelegation": false,
+    "plannerTimeoutMs": 240000,
+    "implementerTimeoutMs": 600000,
+    "reviewerTimeoutMs": 240000
+  },
+  "coordinator": {
+    "provider": "antigravity",
+    "transport": "auto",
+    "model": null,
+    "agent": null,
+    "persistentSession": true,
+    "independentSession": false,
+    "readOnly": true,
+    "timeoutMs": 240000
+  },
+  "implementer": {
+    "provider": "opencode",
+    "transport": "auto",
+    "model": null,
+    "agent": null,
+    "persistentSession": true,
+    "independentSession": false,
+    "readOnly": false,
+    "timeoutMs": 600000
+  },
+  "reviewer": {
+    "provider": "antigravity",
+    "transport": "auto",
+    "model": null,
+    "agent": null,
+    "persistentSession": false,
+    "independentSession": true,
+    "readOnly": true,
+    "timeoutMs": 240000
+  },
+  "workspace": {
+    "useWorktrees": true,
+    "protectDirtyWorkspace": true,
+    "autoMerge": false,
+    "autoPush": false,
+    "worktreeRootDir": ".omp-orchestrator/worktrees"
+  },
+  "security": {
+    "permissionMode": "interactive",
+    "allowCredentialExtraction": false,
+    "allowDangerousOperations": false,
+    "redactSecretsInLogs": true
+  },
+  "ui": {
+    "verbosity": "normal",
+    "showAgentEvents": true,
+    "showMetrics": true
+  },
+  "persistence": {
+    "enabled": true,
+    "stateDir": ".omp-orchestrator/state"
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "name": "omp-agent-orchestrator",
+  "version": "0.1.0",
+  "description": "Oh My Pi extension for multi-agent orchestration using official Antigravity (Planner & Reviewer) and OpenCode (Implementer) runtimes.",
+  "type": "module",
+  "license": "MIT",
+  "omp": {
+    "extensions": [
+      "./src/extension/index.ts"
+    ]
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "bun test",
+    "test:unit": "bun test tests/unit",
+    "test:integration": "bun test tests/integration",
+    "test:contract": "bun test tests/contract",
+    "test:e2e": "bun test tests/e2e",
+    "doctor": "bun run scripts/doctor.ts",
+    "benchmark": "bun run scripts/benchmark.ts",
+    "install:omp": "bun run scripts/install-omp.ts",
+    "uninstall:omp": "bun run scripts/uninstall-omp.ts"
+  },
+  "dependencies": {
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "^5.8.2"
+  }
+}
