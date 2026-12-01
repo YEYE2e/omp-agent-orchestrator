@@ -5,6 +5,7 @@ import { buildCoordinatorPlanPrompt } from "../prompts/coordinator";
 import { PlanSchema, type ExecutionPlan } from "../schemas/plan";
 import type { PermissionBroker } from "../security/permissions";
 import type { SessionManager } from "../sessions/manager";
+import { assertWorkspaceUnmodified, captureDirtySignature } from "../workspace/readonly-guard";
 import { ConcurrencyController } from "./concurrency";
 import { extractAndValidateJson } from "./json-extract";
 import type { RetryPolicy } from "./retry-policy";
@@ -55,6 +56,8 @@ export class WorkflowPlanner {
 				repoSummary: options.repoSummary,
 			});
 
+			const beforeSig = coordCfg.readOnly ? await captureDirtySignature(options.workspaceRoot) : null;
+
 			const result = await this.retryPolicy.execute(
 				() =>
 					adapter.sendPrompt(
@@ -71,6 +74,10 @@ export class WorkflowPlanner {
 					),
 				{ signal: options.signal },
 			);
+
+			if (beforeSig) {
+				await assertWorkspaceUnmodified(options.workspaceRoot, beforeSig, "coordinator");
+			}
 
 			const rawObj = result.structuredOutput ?? result.outputText;
 			const plan: ExecutionPlan =

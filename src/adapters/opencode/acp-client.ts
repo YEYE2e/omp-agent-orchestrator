@@ -1,5 +1,5 @@
 import type { PermissionBroker } from "../../security/permissions";
-import { AcpConnection, mapAcpSessionUpdate } from "../acp-shared";
+import { AcpConnection, extractEffectiveModel, mapAcpSessionUpdate } from "../acp-shared";
 import {
 	ExecutionError,
 	type AgentCapabilities,
@@ -68,6 +68,9 @@ export class OpenCodeAcpClient {
 					});
 
 			resolvedSessionId = sessionRes.sessionId || options.resumeSessionId || `oc-${Date.now()}`;
+			if (options.model) {
+				await connection.setConfigOption(resolvedSessionId, "model", options.model);
+			}
 			const now = new Date().toISOString();
 			const session: AgentSession = {
 				sessionId: resolvedSessionId,
@@ -76,7 +79,7 @@ export class OpenCodeAcpClient {
 				transport: "acp",
 				workspaceRoot: options.workspaceRoot,
 				modelRequested: options.model ?? null,
-				modelEffective: sessionRes.models?.currentModelId ?? options.model ?? null,
+				modelEffective: options.model ?? extractEffectiveModel(sessionRes),
 				status: "ready",
 				resumable: capabilities.supportsSessionResume,
 				createdAt: now,

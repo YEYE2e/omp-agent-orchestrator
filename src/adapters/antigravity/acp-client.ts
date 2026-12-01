@@ -1,5 +1,5 @@
 import type { PermissionBroker } from "../../security/permissions";
-import { AcpConnection, mapAcpSessionUpdate } from "../acp-shared";
+import { AcpConnection, extractEffectiveModel, mapAcpSessionUpdate } from "../acp-shared";
 import {
 	ExecutionError,
 	type AgentCapabilities,
@@ -77,6 +77,12 @@ export class AntigravityAcpClient {
 					});
 
 			resolvedSessionId = sessionRes.sessionId || options.resumeSessionId || `agy-${Date.now()}`;
+			if (options.readOnly) {
+				await connection.setMode(resolvedSessionId, "plan");
+			}
+			if (options.model) {
+				await connection.setConfigOption(resolvedSessionId, "model", options.model);
+			}
 			const now = new Date().toISOString();
 			const session: AgentSession = {
 				sessionId: resolvedSessionId,
@@ -85,7 +91,7 @@ export class AntigravityAcpClient {
 				transport: "acp",
 				workspaceRoot: options.workspaceRoot,
 				modelRequested: options.model ?? null,
-				modelEffective: sessionRes.models?.currentModelId ?? options.model ?? null,
+				modelEffective: options.model ?? extractEffectiveModel(sessionRes),
 				status: "ready",
 				resumable: capabilities.supportsSessionResume,
 				createdAt: now,

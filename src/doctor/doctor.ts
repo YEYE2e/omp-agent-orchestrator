@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { detectAntigravityAvailability } from "../adapters/antigravity/capabilities";
+import { detectCodexAvailability } from "../adapters/codex/adapter";
 import { detectOpenCodeAvailability } from "../adapters/opencode/capabilities";
 import type { OrchestratorConfig } from "../config/schema";
 import { runOneShotProcess } from "../transport/process";
@@ -47,13 +48,14 @@ export async function runDoctor(options: {
 }): Promise<DoctorReport> {
 	const checks: DiagnosticCheck[] = [];
 
-	const [ompCheck, agyAvail, agyAcpHelp, ocAvail, ocAcpHelp, bunCheck, nodeCheck, gitStatus] =
+	const [ompCheck, agyAvail, agyAcpHelp, ocAvail, ocAcpHelp, codexAvail, bunCheck, nodeCheck, gitStatus] =
 		await Promise.all([
 			checkCommandVersion("omp", ["--version"]),
 			detectAntigravityAvailability(options.config.coordinator.binaryPath ?? "agy"),
 			checkCommandVersion(options.config.coordinator.binaryPath ?? "agy", ["acp", "--help"]),
 			detectOpenCodeAvailability(options.config.implementer.binaryPath ?? "opencode"),
 			checkCommandVersion(options.config.implementer.binaryPath ?? "opencode", ["acp", "--help"]),
+			detectCodexAvailability("codex"),
 			checkCommandVersion("bun", ["--version"]),
 			checkCommandVersion("node", ["--version"]),
 			inspectGitRepository(options.workspaceRoot),
@@ -89,6 +91,12 @@ export async function runDoctor(options: {
 		name: "OpenCode ACP",
 		status: ocAvail.available ? (ocAcpHelp.ok ? "AVAILABLE" : "UNSUPPORTED") : "NOT_INSTALLED",
 		details: ocAcpHelp.ok ? "opencode acp --help verified" : ocAcpHelp.output,
+	});
+
+	checks.push({
+		name: "Codex CLI (Optional)",
+		status: codexAvail.available ? "AVAILABLE" : "NOT_INSTALLED",
+		details: codexAvail.available ? (codexAvail.version ?? "installed") : "Not installed (optional escalation provider)",
 	});
 
 	checks.push({

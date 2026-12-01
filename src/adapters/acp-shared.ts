@@ -17,9 +17,26 @@ export interface AcpInitializeResult {
 	authMethods?: Array<{ id: string; name: string; description?: string }>;
 }
 
+export interface AcpConfigOption {
+	id: string;
+	name?: string;
+	category?: string;
+	currentValue?: string;
+	options?: Array<{ value: string; name?: string }>;
+}
+
 export interface AcpSessionNewResult {
 	sessionId: string;
 	models?: { currentModelId?: string; availableModels?: Array<{ modelId: string; name?: string }> };
+	modes?: { currentModeId?: string; availableModes?: Array<{ id: string; name?: string }> };
+	configOptions?: AcpConfigOption[];
+	_meta?: Record<string, unknown>;
+}
+
+export function extractEffectiveModel(res: AcpSessionNewResult): string | null {
+	if (res.models?.currentModelId) return res.models.currentModelId;
+	const modelOpt = res.configOptions?.find((c) => c.id === "model" || c.category === "model");
+	return modelOpt?.currentValue ?? null;
 }
 
 export interface AcpPromptResult {
@@ -180,14 +197,37 @@ export class AcpConnection {
 		model?: string | null;
 	}): Promise<AcpSessionNewResult> {
 		try {
-			return await this.rpc.request<AcpSessionNewResult>("session/new", {
-				cwd: params.cwd,
-				mcpServers: [],
-				...(params.additionalDirectories?.length ? { additionalDirectories: params.additionalDirectories } : {}),
-				...(params.model ? { modelId: params.model } : {}),
-			});
+			return await this.rpc.request<AcpSessionNewResult>(
+				"session/new",
+				{
+					cwd: params.cwd,
+					mcpServers: [],
+					...(params.additionalDirectories?.length ? { additionalDirectories: params.additionalDirectories } : {}),
+				},
+				{ timeoutMs: 30_000 },
+			);
 		} catch (err) {
 			throw classifyRemoteError(this.provider, err);
+		}
+	}
+
+	async setMode(sessionId: string, modeId: string): Promise<void> {
+		try {
+			await this.rpc.request("session/set_mode", { sessionId, modeId }, { timeoutMs: 5000 });
+		} catch {
+			// Best effort: older/mock servers may not implement session/set_mode.
+		}
+	}
+
+	async setConfigOption(sessionId: string, configId: string, value: string): Promise<void> {
+		try {
+			await this.rpc.request(
+				"session/set_config_option",
+				{ sessionId, configId, value },
+				{ timeoutMs: 5000 },
+			);
+		} catch {
+			// Best effort: older/mock servers may not implement session/set_config_option.
 		}
 	}
 

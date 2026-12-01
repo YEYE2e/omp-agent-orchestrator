@@ -1,5 +1,6 @@
 import * as path from "node:path";
 import { AntigravityAdapter } from "../adapters/antigravity/adapter";
+import { CodexAdapter } from "../adapters/codex/adapter";
 import { OpenCodeAdapter } from "../adapters/opencode/adapter";
 import { AdapterRegistry } from "../adapters/registry";
 import { loadOrchestratorConfig } from "../config/loader";
@@ -36,6 +37,7 @@ export class OrchestratorRuntime {
 		this.adapters = new AdapterRegistry();
 		this.adapters.register(new AntigravityAdapter(this.config.coordinator.binaryPath));
 		this.adapters.register(new OpenCodeAdapter(this.config.implementer.binaryPath));
+		this.adapters.register(new CodexAdapter());
 
 		this.eventBus = new EventBus();
 		this.metrics = new MetricsTracker();
@@ -121,7 +123,14 @@ export class OrchestratorRuntime {
 			this.currentCtx.ui.setWorkingMessage("Antigravity Coordinator thinking...");
 		}
 		try {
-			const reply = await this.engine.chatWithCoordinator(prompt);
+			const reply = await this.engine.chatWithCoordinator(prompt, (ev) => {
+				if (!this.currentCtx?.hasUI) return;
+				if (ev.type === "tool_call") {
+					this.currentCtx.ui.setWorkingMessage(`Antigravity tool: ${ev.title} (${ev.status})`);
+				} else if (ev.type === "text_delta") {
+					this.currentCtx.ui.setWorkingMessage("Antigravity Coordinator streaming response...");
+				}
+			});
 			this.postAgentMessage("orch-coordinator", reply || "(empty response)");
 		} catch (err) {
 			const msg = err instanceof Error ? err.message : String(err);
@@ -131,6 +140,35 @@ export class OrchestratorRuntime {
 				this.currentCtx.ui.setWorkingMessage(undefined);
 			}
 			this.refreshUi();
+		}
+	}
+
+	async handleCodexEscalationAsync(prompt: string): Promise<void> {
+		if (this.currentCtx?.hasUI) {
+			this.currentCtx.ui.setWorkingMessage("Codex escalation running (explicit opt-in)...");
+		}
+		try {
+			const adapter = this.adapters.get("codex");
+			const session = await adapter.createSession({
+				role: "implementer",
+				workspaceRoot: this.workspaceRoot,
+				permissionBroker: {
+					requestPermission: async () => ({ outcome: "denied", reason: "No interactive permissions in CLI mode" }),
+				},
+			});
+			const res = await adapter.sendPrompt(session, {
+				taskId: `codex-esc-${Date.now()}`,
+				prompt,
+				workspaceRoot: this.workspaceRoot,
+			});
+			this.postAgentMessage("orch-implementer", `[Codex Escalation]\n${res.outputText || "(empty response)"}`);
+		} catch (err) {
+			const msg = err instanceof Error ? err.message : String(err);
+			this.postAgentMessage("orch-error", `Codex escalation error: ${msg}`);
+		} finally {
+			if (this.currentCtx?.hasUI) {
+				this.currentCtx.ui.setWorkingMessage(undefined);
+			}
 		}
 	}
 

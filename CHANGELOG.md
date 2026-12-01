@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0 (2026-12-01)
+
+- Hardened Antigravity & OpenCode ACP clients: native `session/set_mode` (`plan` for read-only roles), `session/set_config_option` (`model`), `configOptions` effective-model extraction, and 30s `session/new` timeout for OpenCode cold starts.
+- Added post-turn Git read-only workspace guard (`src/workspace/readonly-guard.ts`) for Coordinator and Reviewer turns.
+- Added parallel worktree task execution in `ORCHESTRATED` mode (`src/orchestration/engine.ts`) plus `/orch diff`, `/orch pause`, `/orch resume`, and live streaming progress messages.
+- Implemented opt-in `CodexAdapter` (`codex exec` / `codex review`) with explicit confirmation via `/orch escalate <prompt>` and doctor check.
+- Implemented policy-enforced local stdio MCP workflow server (`src/mcp/workflow-server.ts`, `bun run mcp:server`).
+
 ## 0.1.0 (2026-12-01)
 
 - Initial MVP implementation of OMP Agent Orchestrator.

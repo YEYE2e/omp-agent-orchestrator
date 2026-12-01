@@ -8,6 +8,7 @@ import { ReviewResultSchema, type ReviewResult } from "../schemas/review";
 import type { PermissionBroker } from "../security/permissions";
 import type { SessionManager } from "../sessions/manager";
 import { getGitChangedFiles, getGitDiff } from "../workspace/git";
+import { assertWorkspaceUnmodified, captureDirtySignature } from "../workspace/readonly-guard";
 import { ConcurrencyController } from "./concurrency";
 import { extractAndValidateJson } from "./json-extract";
 import type { RetryPolicy } from "./retry-policy";
@@ -69,6 +70,8 @@ export class WorkflowReviewer {
 				verificationOutput: options.verificationOutput,
 			});
 
+			const beforeSig = await captureDirtySignature(options.workspaceRoot);
+
 			const result = await this.retryPolicy.execute(
 				() =>
 					adapter.sendPrompt(
@@ -85,6 +88,8 @@ export class WorkflowReviewer {
 					),
 				{ signal: options.signal },
 			);
+
+			await assertWorkspaceUnmodified(options.workspaceRoot, beforeSig, "reviewer");
 
 			const raw = result.structuredOutput ?? result.outputText;
 			const review: ReviewResult =

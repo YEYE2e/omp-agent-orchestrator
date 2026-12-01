@@ -18,6 +18,7 @@
     "test:e2e": "bun test tests/e2e",
     "doctor": "bun run scripts/doctor.ts",
     "benchmark": "bun run scripts/benchmark.ts",
+    "mcp:server": "bun run src/mcp/workflow-server.ts",
     "install:omp": "bun run scripts/install-omp.ts",
     "uninstall:omp": "bun run scripts/uninstall-omp.ts"
   },

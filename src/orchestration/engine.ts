@@ -8,7 +8,7 @@ import type { ImplementationResult } from "../schemas/result";
 import type { ReviewResult } from "../schemas/review";
 import type { PermissionBroker } from "../security/permissions";
 import type { SessionManager } from "../sessions/manager";
-import { inspectGitRepository } from "../workspace/git";
+import { getGitDiff, inspectGitRepository } from "../workspace/git";
 import { WorkspaceLockManager } from "../workspace/isolation";
 import { createManagedWorktree, type ManagedWorktree } from "../workspace/worktree";
 import { ConcurrencyController } from "./concurrency";
@@ -58,6 +58,9 @@ export class OrchestrationEngine {
 	private approvalResolver: ((approved: boolean) => void) | null = null;
 	private activeAbortController: AbortController | null = null;
 	private lastErrorMessage: string | undefined;
+	private paused = false;
+	private pauseResumeResolver: (() => void) | null = null;
+	private stateBeforePause: WorkflowState | null = null;
 
 	constructor(
 		private readonly config: OrchestratorConfig,
@@ -109,7 +112,43 @@ export class OrchestrationEngine {
 		return true;
 	}
 
+	pauseWorkflow(): boolean {
+		if (this.paused || !this.stateMachine.canTransition("PAUSED")) return false;
+		this.paused = true;
+		this.stateBeforePause = this.stateMachine.current;
+		this.transition("PAUSED", "Paused by user");
+		return true;
+	}
+
+	resumeWorkflow(): boolean {
+		if (!this.paused) return false;
+		this.paused = false;
+		const target = this.stateBeforePause && this.stateMachine.canTransition(this.stateBeforePause)
+			? this.stateBeforePause
+			: "READY";
+		this.stateBeforePause = null;
+		if (this.stateMachine.canTransition(target)) {
+			this.transition(target, "Resumed by user");
+		}
+		if (this.pauseResumeResolver) {
+			const res = this.pauseResumeResolver;
+			this.pauseResumeResolver = null;
+			res();
+		}
+		return true;
+	}
+
+	async getActiveDiff(): Promise<string> {
+		const target = this.currentWorktree?.worktreePath ?? this.workspaceRoot;
+		return getGitDiff(target, this.currentWorktree?.baseCommit);
+	}
+
 	async cancelWorkflow(reason = "User cancelled"): Promise<void> {
+		this.paused = false;
+		if (this.pauseResumeResolver) {
+			this.pauseResumeResolver();
+			this.pauseResumeResolver = null;
+		}
 		this.activeAbortController?.abort(reason);
 		this.approvePending(false);
 		if (this.stateMachine.canTransition("CANCELLED")) {
@@ -238,7 +277,14 @@ export class OrchestrationEngine {
 			}
 
 			// Implementation + verification + review loop
-			await this.executeTasksLoop(workflowId, executionRoot, signal, options.onEvent);
+			await this.executeTasksLoop(
+				workflowId,
+				executionRoot,
+				git.isGitRepo ? git.repoRoot : null,
+				git.baseCommit,
+				signal,
+				options.onEvent,
+			);
 
 			if (this.currentMode !== "fast") {
 				await this.runReviewAndFixLoop(
@@ -282,59 +328,90 @@ export class OrchestrationEngine {
 		}
 	}
 
+	private async waitIfPaused(): Promise<void> {
+		if (!this.paused) return;
+		await new Promise<void>((resolve) => {
+			this.pauseResumeResolver = resolve;
+		});
+	}
+
 	private async executeTasksLoop(
 		workflowId: string,
 		executionRoot: string,
+		repoRoot: string | null,
+		baseCommit: string | null,
 		signal: AbortSignal,
 		onEvent?: (ev: AgentEvent) => void,
 	): Promise<void> {
 		if (!this.currentGraph) return;
 
 		while (!this.currentGraph.allCompleted()) {
+			await this.waitIfPaused();
+			if (signal.aborted) return;
+
 			const ready = this.currentGraph.getReadyTasks();
 			if (ready.length === 0) {
 				this.transition("BLOCKED", "No ready tasks remaining in task graph");
 				return;
 			}
 
-			const task = ready[0]!;
-			this.currentGraph.updateStatus(task.taskId, "running");
-			this.transition("DISPATCHING", `Dispatching task ${task.taskId}`);
-			this.transition("IMPLEMENTING", `Implementing task ${task.taskId}`);
+			const maxBatch =
+				this.currentMode === "orchestrated" ? this.config.orchestration.maxConcurrentWorkers : 1;
+			const batch = ready.slice(0, Math.max(1, maxBatch));
 
-			const t0 = Date.now();
-			const dispatched = await this.dispatcher.dispatchTask({
-				workflowId,
-				task,
-				workspaceRoot: executionRoot,
-				permissionBroker: this.permissionBroker,
-				onEvent,
-				signal,
-			});
-			this.metrics.recordTaskDuration(workflowId, task.taskId, Date.now() - t0);
-
-			this.currentResults.push(dispatched.result);
-			this.currentVerifications.push(...dispatched.verifications);
-
-			this.transition("VERIFYING", `Verifying task ${task.taskId}`);
-			const verificationFailed = dispatched.verifications.some((v) => v.exitCode !== 0 && v.exitCode !== null);
-			if (dispatched.result.status === "failed" || dispatched.result.status === "blocked") {
-				this.currentGraph.updateStatus(task.taskId, "failed");
-				this.transition("BLOCKED", `Task ${task.taskId} reported ${dispatched.result.status}`);
-				return;
-			}
-			if (verificationFailed) {
-				this.currentGraph.updateStatus(task.taskId, "failed");
-				this.transition("FAILED", `Verification command failed for task ${task.taskId}`);
-				return;
+			for (const t of batch) {
+				this.currentGraph.updateStatus(t.taskId, "running");
 			}
 
-			this.currentGraph.updateStatus(task.taskId, "completed");
-			if (!this.currentGraph.allCompleted()) {
-				this.transition("VERIFYING", "Proceeding to next task");
-				// Return to READY via CHANGES_REQUESTED? No, let's check valid transitions:
-				// VERIFYING -> REVIEWING | CHANGES_REQUESTED | WAITING_FINAL_APPROVAL | COMPLETED | FAILED
-				// If multiple tasks exist, we move to REVIEWING or loop directly inside IMPLEMENTING.
+			this.transition("DISPATCHING", `Dispatching ${batch.length} task(s): ${batch.map((t) => t.taskId).join(", ")}`);
+			this.transition("IMPLEMENTING", `Implementing ${batch.length} task(s)`);
+
+			const batchOutcomes = await Promise.all(
+				batch.map(async (task, idx) => {
+					let taskRoot = executionRoot;
+					// For parallel tasks in ORCHESTRATED mode, isolate each concurrent worker in its own worktree.
+					if (batch.length > 1 && idx > 0 && this.config.workspace.useWorktrees && repoRoot && baseCommit) {
+						const taskWt = await createManagedWorktree({
+							repoRoot,
+							worktreeRootDir: this.config.workspace.worktreeRootDir,
+							workflowId,
+							taskId: task.taskId,
+							baseCommit,
+						});
+						taskRoot = taskWt.worktreePath;
+					}
+
+					const t0 = Date.now();
+					const dispatched = await this.dispatcher.dispatchTask({
+						workflowId,
+						task,
+						workspaceRoot: taskRoot,
+						permissionBroker: this.permissionBroker,
+						onEvent,
+						signal,
+					});
+					this.metrics.recordTaskDuration(workflowId, task.taskId, Date.now() - t0);
+					return { task, dispatched };
+				}),
+			);
+
+			this.transition("VERIFYING", `Verifying ${batchOutcomes.length} task(s)`);
+			for (const { task, dispatched } of batchOutcomes) {
+				this.currentResults.push(dispatched.result);
+				this.currentVerifications.push(...dispatched.verifications);
+
+				const verificationFailed = dispatched.verifications.some((v) => v.exitCode !== 0 && v.exitCode !== null);
+				if (dispatched.result.status === "failed" || dispatched.result.status === "blocked") {
+					this.currentGraph.updateStatus(task.taskId, "failed");
+					this.transition("BLOCKED", `Task ${task.taskId} reported ${dispatched.result.status}`);
+					return;
+				}
+				if (verificationFailed) {
+					this.currentGraph.updateStatus(task.taskId, "failed");
+					this.transition("FAILED", `Verification command failed for task ${task.taskId}`);
+					return;
+				}
+				this.currentGraph.updateStatus(task.taskId, "completed");
 			}
 		}
 	}

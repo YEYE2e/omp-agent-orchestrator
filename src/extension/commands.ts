@@ -22,6 +22,7 @@ const SUBCOMMANDS = [
 	"mode",
 	"models",
 	"diff",
+	"escalate",
 	"help",
 ] as const;
 
@@ -58,6 +59,9 @@ export function registerOrchCommands(pi: OmpExtensionAPI, runtime: OrchestratorR
 						`  /orch cancel             Cancel active workflow (asks confirmation)`,
 						`  /orch mode <fast|delegated|orchestrated|native|external-agent>`,
 						`  /orch models             Discover available Antigravity & OpenCode models`,
+						`  /orch diff               Show real git diff for the active workflow`,
+						`  /orch pause / resume     Pause or resume task dispatching`,
+						`  /orch escalate <prompt>  Explicitly escalate a prompt to Codex CLI (opt-in)`,
 						`  /orch doctor             Verify local binaries, ACP, Git, and config`,
 						`  /orch config             Show effective configuration`,
 						`  /orch logs               Show recent orchestrator events`,
@@ -193,6 +197,38 @@ export function registerOrchCommands(pi: OmpExtensionAPI, runtime: OrchestratorR
 						return;
 					}
 					void runtime.handleExternalChatAsync(rest);
+					return;
+				}
+				case "diff": {
+					const diff = await runtime.engine.getActiveDiff();
+					runtime.postControllerMessage(diff.trim() ? diff.slice(0, 12_000) : "No git diff in active workspace/worktree.");
+					return;
+				}
+				case "pause": {
+					const ok = runtime.engine.pauseWorkflow();
+					runtime.postControllerMessage(ok ? "Workflow paused." : "Cannot pause in current state.");
+					runtime.refreshUi();
+					return;
+				}
+				case "resume": {
+					const ok = runtime.engine.resumeWorkflow();
+					runtime.postControllerMessage(ok ? "Workflow resumed." : "Workflow is not paused.");
+					runtime.refreshUi();
+					return;
+				}
+				case "escalate": {
+					if (!rest) {
+						runtime.postControllerMessage("Usage: /orch escalate <prompt>");
+						return;
+					}
+					if (ctx.hasUI) {
+						const ok = await ctx.ui.confirm(
+							"Codex Escalation",
+							"Invoke Codex CLI (uses your OpenAI/ChatGPT Plus subscription)?",
+						);
+						if (!ok) return;
+					}
+					void runtime.handleCodexEscalationAsync(rest);
 					return;
 				}
 				default:
